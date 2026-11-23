@@ -48,3 +48,11 @@ Thumbs.db
 *.mov
 *.wmv
 
+
+# aio-demo
+.venv/
+__pycache__/
+*.egg-info/
+*.db
+.env*
+!.env.example
