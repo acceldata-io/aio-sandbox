@@ -7,9 +7,15 @@ tool loop and the client differ between frameworks.
 
 from __future__ import annotations
 
+import getpass
+import json
 import re
+import uuid
 from decimal import Decimal
 
+import acceldata_aio_tracer as aio
+from opentelemetry import trace
+from opentelemetry.trace import Status, StatusCode
 from sqlalchemy import Engine, inspect, text
 
 from ..db.loader import META_TABLE
@@ -60,7 +66,30 @@ def run_query(engine: Engine, query: str) -> list[tuple]:
 
 
 def run_sql(engine: Engine, query: str) -> tuple[str, list[tuple] | None]:
-    """The tool itself: the text the model sees, and the rows (None on error)."""
+    """The tool itself: the text the model sees, and the rows (None on error).
+    Traced as the `run_sql` tool span (a no-op when tracing is off)."""
+    with aio.start_trace("execute_tool run_sql") as span:
+        # OpenTelemetry GenAI semantic conventions mark this span as a tool call. AIO's
+        # collector maps them to its own fields only for the SDK's instrumentation
+        # scopes, not for start_trace() spans, so the aio.* fields are set here too.
+        otel = trace.get_current_span()
+        otel.set_attribute("aio.span_kind", "tool")
+        otel.set_attribute("aio.tool_name", "run_sql")
+        otel.set_attribute("gen_ai.operation.name", "execute_tool")
+        otel.set_attribute("gen_ai.tool.name", "run_sql")
+        otel.set_attribute("gen_ai.tool.type", "function")
+        otel.set_attribute("gen_ai.tool.call.arguments", json.dumps({"query": query}))
+        span.set_metadata({"query": query, "dialect": engine.dialect.name})
+        out, rows = _run_sql(engine, query)
+        otel.set_attribute("gen_ai.tool.call.result", out)
+        if rows is None:  # the model sees the error and retries; AIO counts a failed span
+            otel.set_attribute("error.type", "sql_error" if out.startswith("Error: (") else "rejected_query")
+            otel.set_status(Status(StatusCode.ERROR, out[:500]))
+        span.set_result(out)
+        return out, rows
+
+
+def _run_sql(engine: Engine, query: str) -> tuple[str, list[tuple] | None]:
     if not re.match(r"\s*(select|with)\b", query, re.I):
         return "Error: only SELECT or WITH queries are allowed.", None
     try:
@@ -79,8 +108,16 @@ def normalise(rows: list[tuple]) -> set[tuple]:
 
 
 def ask_and_score(agent, q: dict) -> bool | None:
-    """Ask one question; score it when reference SQL exists."""
-    answer, rows = agent.ask(q["question"], q.get("evidence", ""))
+    """Ask one question; score it when reference SQL exists.
+
+    Each question is one conversation in AIO (a no-op when tracing is off)."""
+    with aio.using_tags(f"question:{q['id']}"), aio.root_span(
+        conversation_id=str(uuid.uuid4()),
+        user_id=getpass.getuser(),
+        input_preview=q["question"],
+        name="ask_question",
+    ):
+        answer, rows = agent.ask(q["question"], q.get("evidence", ""))
     correct = None
     if q.get("sql"):
         expected = run_query(agent.engine, q["sql"])

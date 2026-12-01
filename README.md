@@ -6,8 +6,11 @@ about it, then make the data bad on purpose and watch the answers go wrong.
 
 Every BIRD question comes with reference SQL, so `ask` scores each answer.
 
-The agent has no observability code on purpose. Instrumenting it with AIO is
-done through AIO's MCP server, as part of the demo.
+The agent is traced with AIO: each question is one conversation, with the model
+calls and the `run_sql` tool as spans in it (see [Tracing with AIO](#tracing-with-aio)).
+
+**Just want to see AIO?** [`sample-traces/`](sample-traces/) sends sample agent
+traces to AIO from one standalone script, with no model, database or setup.
 
 ## Setup
 
@@ -36,6 +39,14 @@ The same agent (one read-only `run_sql` tool, a plain tool loop) on each SDK:
 `--model` overrides the model variable. The table lives in
 `aio_demo/agents/__init__.py`; another OpenAI-compatible service (Groq,
 Together, a local Ollama or vLLM) is one more row there with its `base_url`.
+
+## Tracing with AIO
+
+`demo ask` sends traces to Acceldata AIO when `AIO_ENDPOINT` is set: fill in the
+AIO block of `.env` (endpoint, tenant, project) and set `AIO_ACCESS_KEY` and
+`AIO_SECRET_KEY` in your shell or `.env`. Each question is one conversation;
+model calls and the `run_sql` tool are spans in it. Leave `AIO_ENDPOINT` unset
+to run without tracing.
 
 ## Commands
 

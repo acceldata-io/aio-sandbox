@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 
+import acceldata_aio_tracer as aio
 from dotenv import find_dotenv, load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.exc import NoSuchModuleError
@@ -72,7 +73,29 @@ def cmd_questions(args):
         print(f"{q['id']}: {q['question']}")
 
 
+def _init_tracing():
+    """Send traces to AIO when it is configured; must run before any client or engine exists.
+    Settings come from the environment (.env included): AIO_TENANT_ID, AIO_PROJECT_ID,
+    AIO_ENDPOINT, AIO_ACCESS_KEY, AIO_SECRET_KEY."""
+    if not os.environ.get("AIO_ENDPOINT"):
+        return
+    if not aio.init(service=os.environ.get("OTEL_SERVICE_NAME", "aio-demo")):
+        print("AIO tracing is off: aio.init() failed (see the log above).")
+
+
+def _run_tags(args, engine, agent) -> list[str]:
+    """AIO tags for every question in this run: filter and compare runs by them."""
+    tags = [f"agent:{args.agent}", f"model:{agent.model}", f"dialect:{engine.dialect.name}"]
+    try:
+        tags.append(f"db:{read_meta(engine)['db']}")
+    except Exception:  # nothing loaded yet: an ad hoc --question can still run
+        pass
+    return tags
+
+
 def cmd_ask(args):
+    _init_tracing()
+
     import anthropic
     import openai
 
@@ -88,7 +111,8 @@ def cmd_ask(args):
         qs = qs[: args.limit]
     agent = agents.load(args.agent, engine, args.model)  # also checks a bad AIO_DEMO_AGENT
     try:
-        scores = [ask_and_score(agent, q) for q in qs]
+        with aio.using_tags(*_run_tags(args, engine, agent)):
+            scores = [ask_and_score(agent, q) for q in qs]
     except (anthropic.AuthenticationError, openai.AuthenticationError) as e:
         raise SystemExit(f"{e.message}\nCheck {agents.AGENTS[args.agent]['key']}.")
     except (anthropic.NotFoundError, openai.NotFoundError) as e:

@@ -9,6 +9,8 @@ dependencies = [
     "anthropic>=1.0",
     "openai>=2.0",
     "python-dotenv>=1.0",
+    # AIO tracing: model calls, httpx, and SQL through the DB-API drivers
+    "acceldata-aio-tracer[http,db]>=1.1.4",
     # database drivers: see `demo dialects`
     "psycopg2-binary>=2.9",
     "snowflake-sqlalchemy>=1.6",
